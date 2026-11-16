@@ -1602,7 +1602,14 @@ export function BookableClassRow({ cls, orgs, primary, onClick }) {
 
 
 export function CreateInvoiceForm({ onSave, onClose, orgs, classes, invoices, existing, presetOrgId }) {
-  const billableOrgs = orgs.filter(o=>o.type==='care_home'||o.type==='gym');
+  // Every organisation is billable except personal-record orgs (family/friends).
+  // Previously hard-coded to care homes + gyms, which silently locked out yoga
+  // studios and any custom org type. The org being edited is always kept in the
+  // list so an existing invoice never loses its selected organisation.
+  const billableOrgs = orgs
+    .filter(o => o.type !== 'personal' || o.id === existing?.orgId || o.id === presetOrgId)
+    .slice()
+    .sort((a,b) => (a.name||'').localeCompare(b.name||''));
   const initialOrgId = existing?.orgId || presetOrgId || billableOrgs[0]?.id || '';
   const [f, setF] = useState(existing || {
     orgId: initialOrgId,

@@ -902,7 +902,10 @@ export function OrgDetail({ org, people, classes, invoices, notes=[], contactDat
   const op=people.filter(p=>p.orgId===org.id);
   const oc=classes.filter(c=>c.orgId===org.id).sort((a,b)=>b.date.localeCompare(a.date));
   const oi=invoices.filter(i=>i.orgId===org.id).sort((a,b)=>b.issueDate.localeCompare(a.issueDate));
-  const showInvoices = org.type==='care_home'||org.type==='gym';
+  // Any organisation can be invoiced (yoga studios, schools, U3A, custom types…)
+  // except personal-record orgs (family/friends). An org that already has
+  // invoices always shows the tab, so nothing ever becomes unreachable.
+  const showInvoices = org.type !== 'personal' || oi.length > 0;
 
   // ── Member notes. There's no org_id on interactions, so an org's notes are
   // derived: every note belonging to one of this org's people. We attach the
@@ -1665,7 +1668,7 @@ export function HouseholdModal({ person, household, roster, allPeople, household
 // NoteCard in place. Carries data-note-id so the highlightNoteId scroll-to still
 // finds it. Module scope on purpose — an inline component would remount on every
 // PersonDetail render.
-function CollapsedEmailRow({ note, onOpen, highlight }) {
+function CollapsedEmailRow({ note, onOpen, onToggleImportant, highlight }) {
   const inbound = note.direction === 'inbound';
   const dirColor = inbound ? C.blue : C.gold;
   const title = note.subject || plainText(note.text).slice(0, 100) || '(no subject)';
@@ -1690,7 +1693,20 @@ function CollapsedEmailRow({ note, onOpen, highlight }) {
       <span style={{color:C.text,fontSize:13,flex:1,minWidth:0,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>
         {title}
       </span>
-      {note.important && <span title="Important" style={{color:C.gold,fontSize:11,flexShrink:0}}>⚑</span>}
+      {/* Flag toggle right on the title row, so an email can be marked important
+          without opening it first (same `important` column notes use). Stops
+          propagation so the click doesn't also unfold the email. Falls back to
+          a static marker when no handler is wired. */}
+      {onToggleImportant ? (
+        <button onClick={e=>{ e.stopPropagation(); onToggleImportant(note.id); }}
+          title={note.important ? 'Unflag (no longer important)' : 'Flag as important'}
+          style={{background:'none',border:'none',cursor:'pointer',padding:'0 2px',flexShrink:0,lineHeight:1,
+            fontSize:13,color: note.important ? C.gold : C.muted, opacity: note.important ? 1 : 0.55,fontFamily:"'Jost',sans-serif"}}
+          onMouseEnter={e=>{ e.currentTarget.style.opacity = 1; e.currentTarget.style.color = C.gold; }}
+          onMouseLeave={e=>{ e.currentTarget.style.opacity = note.important ? 1 : 0.55; e.currentTarget.style.color = note.important ? C.gold : C.muted; }}>
+          {note.important ? '⚑' : '⚐'}
+        </button>
+      ) : (note.important && <span title="Important" style={{color:C.gold,fontSize:11,flexShrink:0}}>⚑</span>)}
       {pendingAction && <span title={`Action by ${fmt(note.actionDate)}`} style={{fontSize:11,flexShrink:0}}>🗓</span>}
       {attachCount > 0 && <span title={`${attachCount} attachment${attachCount!==1?'s':''}`} style={{color:C.muted,fontSize:11,flexShrink:0}}>📎{attachCount>1?attachCount:''}</span>}
       <span style={{color:C.muted,fontSize:11,flexShrink:0}}>{fmt(note.date)}</span>
@@ -2174,7 +2190,7 @@ export function PersonDetail({ person, org, pNotes, pClasses, attendance, packag
     const card = <NoteCard key={n.id} note={n} onToggleImportant={onToggleImportant} onClearAction={onClearAction} onReopenNote={onReopenNote} onUpdateActionDate={onUpdateActionDate} onDelete={onDeleteNote} onAddToCalendar={onAddToCalendar} onClick={onEditNote?()=>onEditNote(n):undefined} onReply={n.kind==='email'?startReply:undefined} onReplyAll={canReplyAll(n)?startReplyAll:undefined} onForward={n.kind==='email'?startForward:undefined} onOpenThread={canOpenThread(n)?openThread:undefined} highlight={flashId===n.id} />;
     if (!collapseEmails || n.kind !== 'email') return card;
     if (!openEmailIds.has(n.id)) {
-      return <CollapsedEmailRow key={n.id} note={n} highlight={flashId===n.id} onOpen={() => toggleEmailOpen(n.id)} />;
+      return <CollapsedEmailRow key={n.id} note={n} highlight={flashId===n.id} onOpen={() => toggleEmailOpen(n.id)} onToggleImportant={onToggleImportant} />;
     }
     return (
       <div key={n.id}>
