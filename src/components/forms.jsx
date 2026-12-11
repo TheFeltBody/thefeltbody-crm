@@ -4,6 +4,24 @@ import { addDays, addMonths, BIRTHDAY_NO_YEAR, classKindKey, currentHourTime, fi
 import { Avatar, Btn, FI, KindBadge, Modal, RoleBadge, SearchSelect } from "./primitives.jsx";
 import { files as filesApi } from "../lib/dataLayer.js";
 
+// Open a stored attachment (R2) in a new tab from the edit-form chips. The tab
+// is opened SYNCHRONOUSLY inside the click, then pointed at the blob URL once
+// the bytes arrive — opening it after the await would count as an unprompted
+// popup and get blocked. Same fetch path as AttachmentChips in primitives.
+async function openStoredAttachment(id, name) {
+  const w = window.open('', '_blank');
+  if (w) { try { w.document.title = name || 'Attachment'; w.document.body.style.cssText = 'font-family:sans-serif;color:#666;padding:24px'; w.document.body.textContent = `Opening ${name || 'attachment'}…`; } catch {} }
+  try {
+    const url = await filesApi.signedUrl({ id, store: 'r2' });
+    if (w && !w.closed) w.location.href = url;
+    else if (!window.open(url, '_blank')) alert('Popup blocked — allow popups for this site to view attachments.');
+    setTimeout(() => { try { URL.revokeObjectURL(url); } catch {} }, 60_000);
+  } catch (err) {
+    if (w && !w.closed) w.close();
+    alert(`Could not open attachment: ${err?.message || err}`);
+  }
+}
+
 export function AddOrgForm({ existing, onSave, onClose, defaultType }) {
   const { orgTypes } = useTypes();
   const [f, setF] = useState(existing || {name:'',type:defaultType||'care_home',address:'',phone:'',email:'',website:'',contactName:'',notes:'',outreachStage:'',nextContactDate:''});
@@ -2043,7 +2061,8 @@ export function NoteForm({ personId, classId, kind='note', existing, onSave, onC
             background:C.surf,border:`1px solid ${C.border}`,color:C.text,
             fontSize:11.5,padding:'3px 10px',borderRadius:14,maxWidth:220}}>
             <span style={{opacity:0.75}}>📎</span>
-            <span style={{overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{a.name}</span>
+            <span onClick={() => openStoredAttachment(a.id, a.name)} title={`Open ${a.name}`}
+              style={{overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',cursor:'pointer',textDecoration:'underline',textDecorationColor:C.border}}>{a.name}</span>
             {!attBusy && (
               <span onClick={() => removeExistingAtt(a.id)} title="Remove (deletes the file on save)"
                 style={{color:C.muted,cursor:'pointer',fontSize:13,lineHeight:1}}>×</span>
@@ -2439,7 +2458,8 @@ export function DiaryModal({ people, projects=[], selfPersonId, existing=null, p
             background:C.surf,border:`1px solid ${C.border}`,color:C.text,
             fontSize:11.5,padding:'3px 10px',borderRadius:14,maxWidth:220}}>
             <span style={{opacity:0.75}}>📎</span>
-            <span style={{overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{a.name}</span>
+            <span onClick={() => openStoredAttachment(a.id, a.name)} title={`Open ${a.name}`}
+              style={{overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',cursor:'pointer',textDecoration:'underline',textDecorationColor:C.border}}>{a.name}</span>
             {!attBusy && (
               <span onClick={() => removeExistingAtt(a.id)} title="Remove (deletes the file on save)"
                 style={{color:C.muted,cursor:'pointer',fontSize:13,lineHeight:1}}>×</span>
