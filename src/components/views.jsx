@@ -697,6 +697,111 @@ export function Dashboard({ orgs, people, classes, attendance, notes, packages, 
     )
   );
 
+  // Emails panel (mobile dashboard only). Two short lists:
+  //  - Threads: conversations with known contacts, newest first. Same rules as
+  //    ThreadsView — group by thread_id (solo emails keyed by id), keep only
+  //    threads with at least one inbound message; unread = unread INBOUND.
+  //  - Inbox: unlinked emails/forms. Filter mirrors InboxView + the Sidebar
+  //    badge EXACTLY so the counts agree everywhere.
+  // Tapping a thread opens it in Threads; tapping an inbox row opens Inbox.
+  const DASH_EMAIL_LIMIT = 5;
+  const dashThreads = useMemo(() => {
+    const groups = new Map();
+    notes.forEach(n => {
+      if (n.kind !== 'email' || !n.personId) return;
+      const key = n.threadId ? `t:${n.threadId}` : `solo:${n.id}`;
+      let g = groups.get(key);
+      if (!g) { g = { key, msgs: [], personIds: new Set() }; groups.set(key, g); }
+      g.msgs.push(n);
+      g.personIds.add(n.personId);
+    });
+    return [...groups.values()]
+      .filter(g => g.msgs.some(m => m.direction === 'inbound'))
+      .map(g => {
+        const latest = g.msgs.reduce((a, b) => {
+          if (b.date !== a.date) return b.date > a.date ? b : a;
+          return (b.createdAt || '') > (a.createdAt || '') ? b : a;
+        });
+        return {
+          key: g.key,
+          subject: (g.msgs.find(m => m.subject) || {}).subject || '(no subject)',
+          names: [...g.personIds].map(id => personOf(id)?.name).filter(Boolean).join(', ') || 'Unknown contact',
+          latestDate: latest.date,
+          latestCreated: latest.createdAt || '',
+          unread: g.msgs.filter(m => !m.readAt && m.direction !== 'outbound').length,
+          count: g.msgs.length,
+        };
+      })
+      .sort((a, b) => a.latestDate !== b.latestDate
+        ? (a.latestDate < b.latestDate ? 1 : -1)
+        : (a.latestCreated < b.latestCreated ? 1 : -1));
+  }, [notes, people]); // eslint-disable-line react-hooks/exhaustive-deps
+  const dashInbox = useMemo(() =>
+    notes
+      .filter(n =>
+        (n.kind === 'email' || n.kind === 'form') &&
+        (n.direction !== 'outbound' || (n.rawHeaders && n.rawHeaders.recipient_role)) &&
+        n.source !== 'todo' &&
+        !n.personId && !n.projectId
+      )
+      .sort((a, b) => new Date(b.date) - new Date(a.date)),
+    [notes]);
+  const dashThreadsUnread = dashThreads.filter(t => t.unread > 0).length;
+  const emailSubhead = (label, onAll) => (
+    <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',margin:'2px 2px 6px'}}>
+      <span style={{color:C.muted,fontSize:10,fontWeight:700,letterSpacing:'1.2px',textTransform:'uppercase'}}>{label}</span>
+      <button onClick={onAll}
+        style={{background:'none',border:'none',color:C.gold,cursor:'pointer',fontSize:12,padding:0,fontFamily:"'Jost',sans-serif",letterSpacing:'0.3px'}}>
+        View all →
+      </button>
+    </div>
+  );
+  const emailRow = ({ id, unread, title, sub, date, onOpen }) => (
+    <div key={id} onClick={onOpen}
+      style={{display:'flex',alignItems:'flex-start',gap:10,background:C.card,border:`1px solid ${unread ? C.gold+'66' : C.border}`,
+        borderRadius:8,padding:'10px 12px',cursor:'pointer'}}>
+      <span style={{width:7,height:7,borderRadius:'50%',marginTop:6,flexShrink:0,background: unread ? C.gold : 'transparent'}} />
+      <div style={{flex:1,minWidth:0}}>
+        <div style={{display:'flex',justifyContent:'space-between',gap:8,alignItems:'baseline'}}>
+          <span style={{color:C.text,fontSize:13.5,fontWeight: unread ? 600 : 500,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{title}</span>
+          <span style={{color:C.muted,fontSize:11,flexShrink:0}}>{fmtRel(date)}</span>
+        </div>
+        <div style={{color:C.muted,fontSize:12.5,lineHeight:1.45,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{sub}</div>
+      </div>
+    </div>
+  );
+  const renderEmailsBody = () => (
+    <div style={{display:'flex',flexDirection:'column',gap:16}}>
+      <div>
+        {emailSubhead(`Threads${dashThreadsUnread ? ` · ${dashThreadsUnread} unread` : ''}`, () => nav('threads'))}
+        {dashThreads.length === 0 ? <Empty text="No threads yet." /> : (
+          <div style={{display:'flex',flexDirection:'column',gap:6}}>
+            {dashThreads.slice(0, DASH_EMAIL_LIMIT).map(t => emailRow({
+              id: t.key, unread: t.unread > 0,
+              title: t.names + (t.count > 1 ? `  (${t.count})` : ''),
+              sub: t.subject, date: t.latestDate,
+              onOpen: () => nav('threads', { threadKey: t.key }),
+            }))}
+          </div>
+        )}
+      </div>
+      <div>
+        {emailSubhead(`Inbox${dashInbox.length ? ` · ${dashInbox.length} unlinked` : ''}`, () => nav('inbox'))}
+        {dashInbox.length === 0 ? <Empty text="Inbox is clear." /> : (
+          <div style={{display:'flex',flexDirection:'column',gap:6}}>
+            {dashInbox.slice(0, DASH_EMAIL_LIMIT).map(n => emailRow({
+              id: n.id, unread: !n.readAt,
+              title: (n.direction === 'outbound' ? n.toEmail : n.fromEmail) || n.fromEmail || 'Unknown sender',
+              sub: n.subject || plainText(n.text).slice(0, 120) || '(no subject)',
+              date: n.date,
+              onOpen: () => nav('inbox'),
+            }))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
   // The actual section body renderers — each one returns JSX, called by both
   // mobile and desktop layouts. Pulled into named consts so the desktop side
   // can flow them in order while mobile wraps each in an accordion panel.
@@ -904,6 +1009,14 @@ export function Dashboard({ orgs, people, classes, attendance, notes, packages, 
       ),
       body: renderTodoBody,
     },
+    // Emails — mobile only (desktop has Threads/Inbox in the sidebar).
+    ...(isMobile ? [{
+      key: 'emails',
+      title: 'Emails',
+      meta: [dashThreadsUnread ? `${dashThreadsUnread} unread` : null, dashInbox.length ? `${dashInbox.length} inbox` : null].filter(Boolean).join(' · ') || null,
+      action: null,
+      body: renderEmailsBody,
+    }] : []),
     {
       key: 'classes',
       title: 'Classes',
