@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { BANK_DETAILS, C, CARE_HOME_STAGES, CLIENT_ROLES, DIARY_CALENDARS, DIARY_CALENDAR_KEYS, calKeys, calLabel, calStripeStyle, diaryCalColor, HOME_HOUSEHOLD_NAME, INTERACTION_KINDS, INV_STATUS, KIND_META, ORG_META, PAY_VIA, PERSON_ROLES, PKG_TYPES, READING_KINDS, RECURRENCE, RELATIONSHIP_LABELS, readingKind, hasPersonalRole, isPersonalOnly, isPersonalOrg } from "../lib/constants.js";
 import { addDays, birthdayInfo, buildInvoicePdfFile, calendarDateEvents, classKindKey, contactDateInfo, currentHourTime, deriveActivity, deriveReplyAllRecipients, downloadInvoiceHtml, endOfWeek, fmt, fmtMoney, fmtRel, fmtTime, initials, isBirthdayYearKnown, isCountlessPkg, lastDayOfMonth, plainText, primaryRole, PrintInvoiceOverlay, startOfWeek, timeToMin, today, useIsMobile, useLocalStorage, useMobileUI, useTypes, webEvents, webUnreadCount } from "../lib/helpers.jsx";
 import { AttachmentChips, Avatar, Btn, ConfirmBtn, EmailHtmlFrame, Empty, KindBadge, MobileHeader, Modal, PageHead, RichText, RoleBadge, Row, SearchSelect, SourceTag, Stat, useEmailHtml } from "./primitives.jsx";
@@ -5981,41 +5981,82 @@ export function InvoiceList({ invoices, orgs, nav, onAdd }) {
   // filter in OrgDetail. effectiveInvStatus falls back to 'all' if the selected
   // status disappears (e.g. last 'sent' invoice gets paid while filtered).
   const [invStatus, setInvStatus] = useState('all');
+  // Company filter (BUILD-30). 'all' or an orgId; '__none' catches invoices
+  // with no org. Options are only companies that actually have invoices.
+  // Stats and status-chip counts are scoped to the chosen company.
+  const [invCompany, setInvCompany] = useState('all');
+  const orgName = id => orgs.find(o=>o.id===id)?.name || '';
+  const companyOpts = useMemo(()=>{
+    const counts = new Map();
+    invoices.forEach(i=>{ const k=i.orgId||'__none'; counts.set(k,(counts.get(k)||0)+1); });
+    return [...counts.entries()]
+      .map(([id,count])=>({ id, count, name: id==='__none' ? 'No company' : (orgName(id)||'Unknown company') }))
+      .sort((a,b)=>(a.id==='__none')-(b.id==='__none') || a.name.localeCompare(b.name,'en-GB',{sensitivity:'base'}));
+  },[invoices,orgs]);
+  const effectiveCompany = (invCompany!=='all' && !companyOpts.some(o=>o.id===invCompany)) ? 'all' : invCompany;
+  const scoped = effectiveCompany==='all' ? invoices : invoices.filter(i=>(i.orgId||'__none')===effectiveCompany);
   const statusOrder = ['draft','sent','paid'];
   const presentStatuses = useMemo(
-    ()=>statusOrder.filter(s=>invoices.some(i=>i.status===s)),
-    [invoices]
+    ()=>statusOrder.filter(s=>scoped.some(i=>i.status===s)),
+    [scoped]
   );
   const effectiveInvStatus = (invStatus!=='all' && !presentStatuses.includes(invStatus)) ? 'all' : invStatus;
-  const sorted=[...invoices].sort((a,b)=>b.issueDate.localeCompare(a.issueDate));
+  // Sort by company A–Z (no-company last), then newest issue date first within each company.
+  const sorted=[...scoped].sort((a,b)=>{
+    const an=orgName(a.orgId), bn=orgName(b.orgId);
+    if(!an!==!bn) return an ? -1 : 1;
+    return an.localeCompare(bn,'en-GB',{sensitivity:'base'}) || (b.issueDate||'').localeCompare(a.issueDate||'');
+  });
   const visible = effectiveInvStatus==='all' ? sorted : sorted.filter(i=>i.status===effectiveInvStatus);
-  const total = invoices.reduce((s,i)=>s+(i.total||0),0);
-  const outstanding = invoices.filter(i=>i.status!=='paid').reduce((s,i)=>s+(i.total||0),0);
+  const total = scoped.reduce((s,i)=>s+(i.total||0),0);
+  const outstanding = scoped.filter(i=>i.status!=='paid').reduce((s,i)=>s+(i.total||0),0);
   return (
     <div style={{padding: isMobile ? '12px 12px 24px' : '32px 36px'}}>
       <PageHead action={<Btn small={isMobile} onClick={onAdd}>+ {isMobile ? 'Invoice' : 'Create Invoice'}</Btn>}>Invoices</PageHead>
       <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:12,marginBottom:28}}>
         <Stat label="Total Invoiced" value={fmtMoney(total)} />
-        <Stat label="Outstanding" value={fmtMoney(outstanding)} sub={`${invoices.filter(i=>i.status==='sent').length} sent, awaiting payment`} />
-        <Stat label="Paid" value={fmtMoney(total-outstanding)} sub={`${invoices.filter(i=>i.status==='paid').length} invoices`} />
+        <Stat label="Outstanding" value={fmtMoney(outstanding)} sub={`${scoped.filter(i=>i.status==='sent').length} sent, awaiting payment`} />
+        <Stat label="Paid" value={fmtMoney(total-outstanding)} sub={`${scoped.filter(i=>i.status==='paid').length} invoices`} />
       </div>
+      {/* Company filter — only shown once there's more than one company to pick from. */}
+      {companyOpts.length>1 && (
+        <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:10}}>
+          <span style={{color:C.muted,fontSize:10,letterSpacing:'0.5px'}}>COMPANY</span>
+          <select value={effectiveCompany} onChange={e=>setInvCompany(e.target.value)}
+            style={{background:C.card,color:C.text,border:`1px solid ${effectiveCompany==='all'?C.border:C.gold+'88'}`,borderRadius:4,fontSize:13,padding:'5px 8px',fontFamily:"'Jost',sans-serif",cursor:'pointer',maxWidth:isMobile?'100%':320,flex:isMobile?1:'none'}}>
+            <option value="all">All companies ({invoices.length})</option>
+            {companyOpts.map(o=><option key={o.id} value={o.id}>{o.name} ({o.count})</option>)}
+          </select>
+          {effectiveCompany!=='all' && <button onClick={()=>setInvCompany('all')} style={{background:'transparent',border:'none',color:C.muted,fontSize:12,cursor:'pointer',fontFamily:"'Jost',sans-serif",padding:0}}>Clear</button>}
+        </div>
+      )}
       {/* Status filter chips — 'All' + each present status, with counts. */}
       <div style={{display:'flex',gap:6,flexWrap:'wrap',marginBottom:16}}>
         {['all',...presentStatuses].map(s=>{
           const active=effectiveInvStatus===s;
           const sm = s==='all' ? null : (INV_STATUS[s]||INV_STATUS.draft);
-          const count = s==='all' ? invoices.length : invoices.filter(i=>i.status===s).length;
+          const count = s==='all' ? scoped.length : scoped.filter(i=>i.status===s).length;
           return <button key={s} onClick={()=>setInvStatus(s)} style={{background:active?(sm?sm.bg:C.surf):'transparent',color:active?(sm?sm.color:C.text):C.muted,border:`1px solid ${active?(sm?sm.color+'88':C.border):C.border}`,borderRadius:4,fontSize:11,fontWeight:500,letterSpacing:'0.3px',padding:'4px 10px',cursor:'pointer',fontFamily:"'Jost',sans-serif",display:'inline-flex',alignItems:'center',gap:5}}>
             <span>{s==='all'?'All':sm.label}</span><span style={{opacity:0.55,fontSize:10}}>{count}</span>
           </button>;
         })}
       </div>
       {visible.length?<div style={{border:`1px solid ${C.border}`,borderRadius:8,overflow:'hidden'}}>
-        {visible.map(inv=>{
+        {visible.map((inv,idx)=>{
           const org=orgs.find(o=>o.id===inv.orgId);
           const sm=INV_STATUS[inv.status]||INV_STATUS.draft;
+          // Company group header whenever the company changes (all-companies view only).
+          const newGroup = effectiveCompany==='all' && (idx===0 || (visible[idx-1].orgId||'')!==(inv.orgId||''));
+          const groupInvs = newGroup ? visible.filter(i=>(i.orgId||'')===(inv.orgId||'')) : null;
           return (
-            <Row key={inv.id} onClick={()=>nav('invoice_detail',{invoiceId:inv.id})}>
+            <Fragment key={inv.id}>
+            {newGroup && (
+              <div style={{display:'flex',justifyContent:'space-between',alignItems:'baseline',padding:'8px 16px',background:C.surf,borderTop:idx===0?'none':`1px solid ${C.border}`,borderBottom:`1px solid ${C.border}`}}>
+                <span style={{color:C.text,fontSize:12,fontWeight:600,letterSpacing:'0.3px'}}>{org?.name||'No company'}</span>
+                <span style={{color:C.muted,fontSize:11}}>{groupInvs.length} · {fmtMoney(groupInvs.reduce((s,i)=>s+(i.total||0),0))}</span>
+              </div>
+            )}
+            <Row onClick={()=>nav('invoice_detail',{invoiceId:inv.id})}>
               <div style={{flex:1}}>
                 <div style={{color:C.text,fontSize:14,fontWeight:500}}>{inv.invoiceNumber}</div>
                 <div style={{color:C.muted,fontSize:12,marginTop:2}}>{org?.name||'—'} · Issued {fmt(inv.issueDate)}</div>
@@ -6023,6 +6064,7 @@ export function InvoiceList({ invoices, orgs, nav, onAdd }) {
               <div style={{color:C.gold,fontSize:15,fontWeight:500}}>{fmtMoney(inv.total)}</div>
               <span style={{background:sm.bg,color:sm.color,fontSize:10,fontWeight:600,padding:'2px 8px',borderRadius:20,letterSpacing:'0.7px',textTransform:'uppercase'}}>{sm.label}</span>
             </Row>
+            </Fragment>
           );
         })}
       </div>:<Empty text={invoices.length?`No ${effectiveInvStatus==='all'?'':INV_STATUS[effectiveInvStatus]?.label.toLowerCase()+' '}invoices.`:"No invoices yet."} action={invoices.length?undefined:"Create one →"} onAction={invoices.length?undefined:onAdd} />}
